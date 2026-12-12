@@ -1117,19 +1117,26 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     /**
      * Show a read-only branch compare dialog: commits the selected branch has
      * that the current branch lacks, per-commit files, and an aggregate
-     * "全部差异" row (tip-to-tip diff). The reflog's "affected commits" view
-     * reuses the whole dialog with `title` set: then `branchName`/`currentBranch`
-     * carry the step's two hashes (new/old), which the tip-to-tip diff and the
-     * per-commit file rows use exactly like branch tips.
+     * "全部差异" row. The reflog's "affected commits" view reuses the whole
+     * dialog with `title` set: then `branchName`/`currentBranch` carry the
+     * step's two hashes (new/old), which the diff and the per-commit file rows
+     * use exactly like branch tips.
+     *
+     * `baseRef` is the left side of that aggregate diff. A branch comparison
+     * passes the two branches' merge base, so only what the compared branch
+     * brought in is listed; the reflog view leaves it out and gets the plain
+     * old→new diff between its two hashes.
      */
     showCompareDialog(
         branchName: string,
         currentBranch: string,
         commits: Array<{ hash: string; shortHash: string; message: string; author: string; date: string }>,
-        title?: string
+        title?: string,
+        baseRef?: string
     ): void {
         const view = this._view;
         if (!view) {return;}
+        const diffBase = baseRef ?? currentBranch;
         const subscriptions: vscode.Disposable[] = [];
         let closed = false;
         const close = () => {
@@ -1156,7 +1163,7 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
             } else if (msg.command === 'getCompareAllFiles') {
                 void (async () => {
                     try {
-                        const files = await this._gitService.getDiffFilesBetweenRefs(currentBranch, branchName);
+                        const files = await this._gitService.getDiffFilesBetweenRefs(diffBase, branchName);
                         this._post({ command: 'compareFilesResponse', hash: ALL_COMMITS_ROW, files });
                     } catch {
                         this._post({ command: 'compareFilesResponse', hash: ALL_COMMITS_ROW, files: [] });
@@ -1164,7 +1171,10 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
                 })();
             } else if (msg.command === 'compareFileDiff') {
                 if (msg.hash === ALL_COMMITS_ROW) {
-                    void this._openRefFileDiff(currentBranch, branchName, msg.path);
+                    // The base is a merge-base hash; naming the current branch
+                    // reads as "what this branch would gain", which is what the
+                    // row means.
+                    void this._openRefFileDiff(diffBase, branchName, msg.path, baseRef ? currentBranch : undefined);
                 } else {
                     void this._openFileDiff(msg.hash, msg.path);
                 }
@@ -1372,9 +1382,10 @@ export class GraphViewProvider implements vscode.WebviewViewProvider {
     }
 
     /** Diff a file between two refs (branch tips / remote ref), e.g. push preview or branch compare. */
-    private async _openRefFileDiff(baseRef: string, targetRef: string, path: string): Promise<void> {
+    private async _openRefFileDiff(baseRef: string, targetRef: string, path: string, baseLabel?: string): Promise<void> {
         try {
-            const title = `${path} (${baseRef === EMPTY_TREE_HASH ? t('view.emptyRef') : baseRef} ↔ ${targetRef})`;
+            const left = baseLabel ?? (baseRef === EMPTY_TREE_HASH ? t('view.emptyRef') : baseRef);
+            const title = `${path} (${left} ↔ ${targetRef})`;
             await openEditorDiff(this._gitService, baseRef, targetRef, path, title);
         } catch (err) {
             vscode.window.showErrorMessage(t('view.openDiffFailed', { error: formatGitError(err) }));
