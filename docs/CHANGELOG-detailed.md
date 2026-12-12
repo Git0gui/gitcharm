@@ -2,6 +2,33 @@
 
 面向维护者：保留踩坑细节、实测数据与文件路径。随 VSIX 发布、市场页展示的简明版是 `CHANGELOG.md`；本文件位于 `docs/`，不进 VSIX。
 
+## [0.3.3] - 2026-12-12
+
+本版只有一个功能提交（`ef202fc`），在 `v0.3.3/compare-and-file-history` 上，两个问题都由用户实测反馈触发：「与当前分支对比，新增后删除的内容显示被删」「文件历史多或文件大时容易超时」。用户要求所有代码经过深思熟虑并验证、参考 GitHub 同类项目实现、必须稳定——因此两处根因都先用真实 git 仓库跑实验坐实，再动手改。
+
+### 对比口径：tip-to-tip → merge-base（`ef202fc`）
+
+- **根因（实证，非推断）**：对比对话框的「全部差异」走 `getDiffFilesBetweenRefs(currentBranch, branchName)`，即 `git diff A..B` two-dot（两个 tip 直接比树）。这个口径会把**当前分支自己的改动反向计入对方**：当前分支新增的文件在对比分支一侧显示为 `D`（被删）。而旁边提交列表走 `compareBranches()` 的 `log current..branch`，只列对方独有的提交。两个口径自相矛盾，正是用户看到的现象。
+- 实验（`/tmp/mb`）：当前分支新增并保留 `y.txt`，对比分支新增 `f.txt` 后又删除、再新增 `h.txt`。two-dot 输出 `D y.txt` + `A h.txt`，提交列表只有对方 3 个提交；merge-base 口径只输出 `A h.txt`，与提交列表一致。
+- 修复：新增 `gitService.getMergeBase()`（紧邻 `getDiffBase` 放置），`compareBranch` 命令把 merge-base 作为差异基线传入；`graphView.showCompareDialog` 增加 `baseRef` 参数，用于「全部差异」聚合与 `_openRefFileDiff` 的文件 diff。
+- 三个边界：① 无共同祖先（无关历史）→ `getMergeBase` 返回 undefined，保留 tip-to-tip（它们确实处处不同）；② reflog 的「这一步影响的提交」视图仍传 old→new 两哈希，不套 merge-base（那里没有分叉点语义）；③ `_openRefFileDiff` 新增 `baseLabel`，基线是 merge-base 时标签显示当前分支名，避免 40 位裸哈希泄漏到 diff 标签上。
+
+### 文件历史：一次性全量 → 首屏分页 + 后台续读（`ef202fc`）
+
+- **根因（基准实测）**：`--follow` 无法提前停止，必须遍历到打印够 `-n` 条为止；原实现一次读 `FILE_HISTORY_LIMIT = 1000` 条，正是长历史撞 `lineHistoryPanel._loadFile` 硬超时 30s 的原因。
+- 基准：在 ruoyi-vue-pro（12138 提交）上各变体均 <600ms，说明超时并非来自提交总数，而是「历史少但仓库大」时 `--follow` 被迫走完整棵树。另造 401 提交 / 2MB 文件 / 10 次重命名的仓库复现重场景。
+- 修复：`FILE_HISTORY_PAGE = 200`，`_loadFile` 首屏只读一页立即上屏，`_continueFile` 后台续读并用 `lh.chain` 消息追加（复用现有「保留选择追加行」模式），续读失败只停续读、不影响已上屏的首屏。
+- **两个必须记录的坑（均已实证）**：
+  - `--follow` 与 `--skip` 不兼容：`--skip 5` 的第二页直接为空，**不能用 skip 分页**。续读改为从「上一页末位提交的父提交」起算（`last.hash^`）。
+  - 续读必须用**该版本下的文件名**。页边界若落在重命名上，用新名续读返回 **0 行**（静默截断），用旧名返回 400 行。故 `parseFileLog` 新增 `parentPath` 出参报告末行的父侧路径（rename 记录取 `R100\told\tnew` 的 old），续读以 `parentPath || path` 为下一段路径。
+- 验证：在 401 提交 / 10 次重命名仓库上模拟完整多页走查 → 收齐 401 条、零重复、零遗漏、跨重命名无断点。
+
+### 验证与边界
+
+- 新增 `src/test/compareBase.test.ts` 4 例（merge-base 接线、无共同祖先回退、reflog 视图不受影响、标签不泄漏裸哈希）；`fileHistory.test.ts` 补 3 例（分页参数、parentPath 解析、rename 边界）。
+- 测试数：629 → **636**（+7）。最终 compile rc=0 / lint 0 error（66 warning 为既有基线）/ test **636-636** 全绿。
+- 分支基于 main 新建，未 push、未打 tag；`v0.3.3/push-probe`（Gitee 推送链路探测）与 `docs/push-probe.md` 仍在独立分支上，未进入本版。
+
 ## [0.3.2] - 2026-11-24
 
 本版四个功能提交全部在 `v0.3.2/worktree-detection` 上：工作树检测与异常清理、更新失败引导绑定远程分支、reflog 救援增强。贯穿全程的硬约束：所有变更不得影响插件加载/启动/搜索速度，额外工作必须异步或以更轻的方式进行。

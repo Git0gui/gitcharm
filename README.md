@@ -22,11 +22,10 @@
 
 ## What's New
 
-### Worktrees, guided updates, better reflog rescue (0.3.2)
+### Correct branch comparison, file history that no longer times out (0.3.3)
 
-- **Worktree awareness.** Worktrees created outside GitCharm show up automatically. When a branch is occupied by a worktree, checkout tells you where and offers to jump there; a worktree whose folder was deleted can have its stale registration cleaned up in one step.
-- **Updates guide local-only branches.** If updating a branch fails because it has no remote counterpart, GitCharm offers to bind an existing remote branch and retries automatically. With no remote branches at all, it points you to upload the local branch first.
-- **More from the reflog.** Right-click a reset, rebase or cherry-pick entry to see exactly which commits that step affected, with a longer window that keeps older rescue points in reach. Failed reads are reported as failures instead of looking like an empty history.
+- **Comparison shows only what the other branch brings.** "Compare with current branch" used to list files from your own branch as deleted on the other side, contradicting the commit list beside it, which only shows the other branch's commits. Both now share one baseline: just the changes the other branch actually introduces.
+- **File history no longer times out.** For files with a long history or a large size, the first batch appears right away and the rest loads in the background, instead of waiting for the whole history and hitting the time limit.
 
 ## Overview
 
@@ -220,11 +219,10 @@ TypeScript · VSCode Extension API · Git CLI · Webview (Canvas rendering)
 
 ## 新增功能
 
-### 工作树感知、更新引导、操作记录更好用（0.3.2）
+### 对比口径修正，文件历史不再超时（0.3.3）
 
-- **工作树都能看见**：其他位置创建的工作树也会自动检测；分支被某个工作树占用时，检出会提示并可直接跳转到该工作树；目录已被删除的工作树可一键清理登记。
-- **本地分支更新有引导**：分支更新失败且没有对应远程分支时，会引导选择远程分支绑定并自动重试；仓库没有任何远程分支时，则提示先上传本地分支。
-- **操作记录能挖得更深**：在重置、变基、拣选记录上右键，可直接查看「这一步影响的提交」；记录窗口扩大，更早的救援点也能找回。读取失败会明确提示，不再看起来像「没有记录」。
+- **对比只显示对方分支带来的变化**：「与当前分支对比」原先会把你自己分支上的改动算成对方分支里的「被删除」，与旁边只列对方提交的提交列表自相矛盾；现在两边口径一致，只显示对方分支真正引入的变化。
+- **文件历史不再容易超时**：历史提交很多或单个文件很大时，首屏先出一部分、其余在后台继续加载，不必等整段历史读完才显示，也不会再撞上时间上限。
 
 ## 概览
 
