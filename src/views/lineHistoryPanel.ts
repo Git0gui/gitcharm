@@ -19,7 +19,7 @@ import {
     LineHistoryCommit,
     ParsedPatch
 } from '../services/lineHistory';
-import { buildFileLogArgs, parseFileLog } from '../services/fileHistory';
+import { buildFileLogArgs, parseFileLog, FILE_HISTORY_PAGE } from '../services/fileHistory';
 import { LineHistoryExtMessage, LineHistoryWebviewMessage, RevealOptions } from './messages';
 import { openEditorDiff } from '../commands/helpers';
 
@@ -248,19 +248,26 @@ export class LineHistoryPanel {
     }
 
     /**
-     * Whole-file history: one `--follow` walk, no line range, no chain.
+     * Whole-file history, walked one page at a time, no line range, no chain.
      *
      * `--follow` reports each commit under the name the file had back then;
      * the fallback only covers a record whose name-status line git omitted.
+     *
+     * A single walk of the whole history is what used to hit the 30s budget on
+     * a long or rename-heavy past — `--follow` cannot stop early, it has to
+     * traverse until it has printed every row asked for. So the first paint
+     * asks for one page, and the rest arrives through `_continueFile` in the
+     * background: the user sees rows immediately and the panel keeps filling.
      */
     private async _loadFile(ticket: number): Promise<void> {
+        const parentPath: { last?: string } = {};
         try {
             const output = await this._git.executeGitArgs(
-                buildFileLogArgs(this._target.file),
+                buildFileLogArgs(this._target.file, FILE_HISTORY_PAGE),
                 { timeoutMs: 30000 }
             );
             if (ticket !== this._ticket || this._disposed) {return;}
-            this._commits = parseFileLog(output).map(c =>
+            this._commits = parseFileLog(output, parentPath).map(c =>
                 c.path ? c : { ...c, path: this._target.file }
             );
             this._skipped = 0;
@@ -273,6 +280,55 @@ export class LineHistoryPanel {
             this._error = LineHistoryPanel._isNoHistory(error) ? undefined : formatGitError(error);
         }
         this._post(this._dataMessage());
+        // A short page is the whole history; anything else means there is more
+        // to read, and the list already on screen must not wait for it.
+        if (this._commits.length >= FILE_HISTORY_PAGE) {
+            void this._continueFile(ticket, parentPath.last);
+        }
+    }
+
+    /**
+     * Read the next page and append it, until the history is exhausted.
+     *
+     * The next walk starts at the parent of the last row's commit and asks for
+     * the file under the name it carried *there* — `--follow` follows renames
+     * only from the path it is given, so a rename across the page boundary
+     * would otherwise end the history silently.
+     *
+     * A failure here costs the remaining pages, never the rows already shown:
+     * the list stays as it is and the walk stops.
+     */
+    private async _continueFile(ticket: number, firstPath?: string): Promise<void> {
+        // The name to ask for next: what the last row's commit left behind. A
+        // rename on the boundary changes it, and asking for the new name there
+        // returns nothing at all — the history would just stop, silently.
+        let nextPath = firstPath ?? this._target.file;
+        for (;;) {
+            const last = this._commits[this._commits.length - 1];
+            if (!last) {return;}
+            const before = nextPath;
+            try {
+                const output = await this._git.executeGitArgs(
+                    buildFileLogArgs(before, FILE_HISTORY_PAGE, `${last.hash}^`),
+                    { timeoutMs: 30000 }
+                );
+                if (ticket !== this._ticket || this._disposed) {return;}
+                const parentPath: { last?: string } = {};
+                const page = parseFileLog(output, parentPath).map(c =>
+                    c.path ? c : { ...c, path: before }
+                );
+                if (page.length === 0) {return;}
+                this._commits = [...this._commits, ...page];
+                this._post({ command: 'lh.chain', commits: this._commits });
+                if (page.length < FILE_HISTORY_PAGE) {return;}
+                // Next page starts at the parent of this page's last commit,
+                // under the name that commit's parent still knows it by.
+                nextPath = parentPath.last ?? page[page.length - 1].path ?? before;
+            } catch (error) {
+                logger.debug('[GitCharm] File history continuation stopped:', error);
+                return;
+            }
+        }
     }
 
     /**

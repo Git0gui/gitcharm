@@ -805,10 +805,17 @@ export function registerBranchCommands(
                     vscode.window.showInformationMessage(t('branch.isCurrent', { name: branchName }));
                     return;
                 }
-                const [commits, diffFiles] = await Promise.all([
+                const [commits, mergeBase] = await Promise.all([
                     gitService.compareBranches(branchName),
-                    gitService.getDiffFilesBetweenRefs(currentBranch, branchName)
+                    gitService.getMergeBase(currentBranch, branchName)
                 ]);
+                // The file side must start where the two branches forked. A
+                // tip-to-tip diff would also list whatever the current branch
+                // did on its own (its own new file reported as deleted), which
+                // the commit list right beside it never claims. Unrelated
+                // histories have no merge base; they differ tip to tip anyway.
+                const baseRef = mergeBase ?? currentBranch;
+                const diffFiles = await gitService.getDiffFilesBetweenRefs(baseRef, branchName);
                 if (commits.length === 0 && diffFiles.length === 0) {
                     vscode.window.showInformationMessage(t('branch.noDiffWithCurrent', { name: branchName }));
                     return;
@@ -816,7 +823,9 @@ export function registerBranchCommands(
                 graphView.showCompareDialog(
                     branchName,
                     currentBranch,
-                    commits.map(c => ({ hash: c.hash, shortHash: c.shortHash, message: c.message, author: c.author, date: c.date }))
+                    commits.map(c => ({ hash: c.hash, shortHash: c.shortHash, message: c.message, author: c.author, date: c.date })),
+                    undefined,
+                    baseRef
                 );
             } catch (error) {
                 vscode.window.showErrorMessage(t('branch.compareFailed', { error: formatGitError(error) }));

@@ -1805,6 +1805,28 @@ export class GitService {
     }
 
     /**
+     * The common ancestor of two refs — the base a "what did that branch bring
+     * in" comparison must start from.
+     *
+     * A tip-to-tip (`a..b`) diff also reports everything the *current* side did
+     * on its own, with the status flipped: a file the current branch added shows
+     * up as deleted in the other branch. That contradicts the commit list beside
+     * it (`log a..b`, which only ever lists the other branch's commits), so the
+     * compare dialog diffs from here instead.
+     *
+     * Unrelated histories have no merge base; git exits non-zero and this
+     * returns undefined, which the caller answers by keeping the tip-to-tip
+     * diff — two branches with no common ancestor really do differ tip to tip.
+     */
+    async getMergeBase(refA: string, refB: string): Promise<string | undefined> {
+        assertRef(refA, t('label.baseRef'));
+        assertRef(refB, t('label.targetRef'));
+        const output = await this.executeGitArgs(['merge-base', refA, refB]).catch(() => '');
+        const base = output.trim().split('\n')[0].trim();
+        return /^[0-9a-f]{40}$/.test(base) ? base : undefined;
+    }
+
+    /**
      * One file's unified diff between two revisions, already split and counted —
      * what the panel draws under the file list. Capped by `maxLines` because it is
      * a preview: the whole patch stays one double-click away in the editor.
